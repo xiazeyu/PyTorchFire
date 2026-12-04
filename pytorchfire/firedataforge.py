@@ -495,7 +495,7 @@ class FireDataForgeEvent:
 
         Parameters:
             params (dict): Optional override of the model's scalar parameters
-                (``a``, ``p_h``, ``c_1``, ``c_2``, ``p_continue``).
+                (``a``, ``p_h``, ``c_1``, ``c_2``, ``c_3``, ``p_continue``).
             wind_frame (int): Weather frame to initialise the wind fields with.
             keep_acc_mask (bool): Forwarded to [`WildfireModel`][pytorchfire.WildfireModel].
             device: Device to move the finished model to.

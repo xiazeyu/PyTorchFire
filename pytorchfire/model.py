@@ -88,7 +88,7 @@ class WildfireModel(nn.Module):
         temperature (torch.Tensor):
             Ambient temperature at each cell. Unit is degrees Celsius.
 
-            Updated each time step from weather data during simulation or calibration.
+            Static unless you update it yourself between steps (as the examples do for wind).
 
             - dtype: `torch.float`
             - shape: `[Height, Width]`
@@ -305,7 +305,8 @@ class WildfireModel(nn.Module):
         self.register_parameter('p_h', nn.Parameter(params.get('p_h', torch.tensor(.3))))
         self.register_parameter('c_1', nn.Parameter(params.get('c_1', torch.tensor(.0))))
         self.register_parameter('c_2', nn.Parameter(params.get('c_2', torch.tensor(.0))))
-        self.register_parameter('c_3', nn.Parameter(params.get('c_3', torch.tensor(.0))))
+        # default follows c_2's device/dtype so callers that never pass c_3 keep working on GPU
+        self.register_parameter('c_3', nn.Parameter(params.get('c_3', torch.zeros_like(self.c_2.data))))
         self.register_parameter('p_continue',
                                 nn.Parameter(params.get('p_continue', torch.tensor(.3)), requires_grad=False))
 
@@ -328,6 +329,19 @@ class WildfireModel(nn.Module):
         self.seed = self._initialize_seed()
 
         self.sanity_check()
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Checkpoints saved before the temperature / SB40 factors have none of these keys.
+        # Fill neutral values (c_3 = 0, p_fuel = 0, temperature == T_ref) so they load with strict=True
+        # and behave exactly as they did; new-format checkpoints are left untouched.
+        new_keys = [prefix + k for k in ('c_3', 'p_fuel', 'temperature', 'T_ref')]
+        p_veg, c_2 = state_dict.get(prefix + 'p_veg'), state_dict.get(prefix + 'c_2')
+        if p_veg is not None and c_2 is not None and not any(k in state_dict for k in new_keys):
+            state_dict[prefix + 'c_3'] = torch.zeros_like(c_2)
+            state_dict[prefix + 'p_fuel'] = torch.zeros_like(p_veg)
+            state_dict[prefix + 'temperature'] = torch.full_like(p_veg, 20.0)
+            state_dict[prefix + 'T_ref'] = torch.full_like(p_veg, 20.0)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def sanity_check(self):
         """
@@ -457,9 +471,9 @@ class WildfireModel(nn.Module):
         p_t = torch.exp(self.c_3 * T_anomaly)
 
         p_propagate = repeat(
-            self.p_h * (1 + self.p_veg) * (1 + self.p_den) * (1 + self.p_fuel),
+            self.p_h * (1 + self.p_veg) * (1 + self.p_den) * (1 + self.p_fuel) * p_t,
             'h w -> h w 1 1'
-        ) * p_s * p_w * repeat(p_t, 'h w -> h w 1 1')
+        ) * p_s * p_w
 
         prob_like_act_c = 1.1486328125
         p_propagate = torch.tanh(prob_like_act_c * p_propagate)
