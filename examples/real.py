@@ -81,9 +81,12 @@ class Fig7Trainer(BaseTrainer):
                         postfix['step'] = f'{steps + 1}/{iter_max_steps}'
 
                         if steps % wind_step_interval == 0:
+                            # The run restarts from ignition each iteration: use the wind of the
+                            # day being simulated, not of the target day.
+                            day = steps // wind_step_interval
                             self.model.wind_towards_direction = torch.tensor(
-                                ds['wind_towards_direction'][iterations], device=self.device)
-                            self.model.wind_velocity = torch.tensor(ds['wind_velocity'][iterations],
+                                ds['wind_towards_direction'][day], device=self.device)
+                            self.model.wind_velocity = torch.tensor(ds['wind_velocity'][day],
                                                                     device=self.device)
 
                         self.model.compute(attach=self.check_if_attach(steps, iter_max_steps))
@@ -198,9 +201,12 @@ class Fig7Trainer(BaseTrainer):
                     postfix['step'] = f'{steps + 1}/{iter_max_steps}'
 
                     if steps % wind_step_interval == 0:
+                        # The run restarts from ignition each iteration: use the wind of the
+                        # day being simulated, not of the target day.
+                        day = steps // wind_step_interval
                         self.model.wind_towards_direction = torch.tensor(
-                            ds['wind_towards_direction'][iterations], device=self.device)
-                        self.model.wind_velocity = torch.tensor(ds['wind_velocity'][iterations],
+                            ds['wind_towards_direction'][day], device=self.device)
+                        self.model.wind_velocity = torch.tensor(ds['wind_velocity'][day],
                                                                 device=self.device)
 
                     self.model.compute(attach=self.check_if_attach(steps, iter_max_steps))
