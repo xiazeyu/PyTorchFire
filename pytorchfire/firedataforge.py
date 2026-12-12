@@ -2,9 +2,10 @@
 
 [FireDataForge](https://github.com/xiazeyu/FireDataForge) turns a single MTBS fire ID into a directory of
 harmonized, analysis-ready raster layers (terrain, fuels, weather, observed fire
-perimeters, ...), all sampled on one common grid and saved as ``<layer>.npy``
-files. This module reads such an event directory and maps those layers onto the
-inputs [`WildfireModel`][pytorchfire.WildfireModel] expects, so a real fire becomes a ready-to-run (or
+perimeters, ...), all sampled on one common grid and saved as ``<layer>.npz``
+files (``<layer>.npy`` in FireDataForge 0.1, still readable here). This module
+reads such an event directory and maps those layers onto the inputs
+[`WildfireModel`][pytorchfire.WildfireModel] expects, so a real fire becomes a ready-to-run (or
 ready-to-calibrate) simulation in a couple of lines:
 
 ```python
@@ -20,8 +21,8 @@ for _ in range(100):
 The reader depends only on `numpy` (already a PyTorchFire dependency), so the
 heavyweight geospatial `firedataforge` package is **not** required to *consume*
 its outputs. If `firedataforge` happens to be installed, its typed
-``firedataforge.load_numpy`` loader is used; otherwise the same ``.npy`` files
-are read directly with `numpy`. Install the producer alongside PyTorchFire with:
+``firedataforge.load_numpy`` loader is used; otherwise the same files are read
+directly with `numpy`. Install the producer alongside PyTorchFire with:
 
 ```bash
 pip install "pytorchfire[firedataforge]"
@@ -68,6 +69,7 @@ for _ in range(steps):
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta
 from typing import Any, Optional
@@ -114,11 +116,10 @@ def _center_scale(values: np.ndarray, low: float, high: float) -> np.ndarray:
 class _DictLayer:
     """Attribute-style view over a raw FireDataForge layer ``dict``.
 
-    A FireDataForge ``.npy`` file pickles the ``asdict()`` of a ``DataLayer``.
-    Wrapping that plain ``dict`` here lets the rest of this module treat layers
-    loaded with bare `numpy` and layers loaded through the optional
-    `firedataforge` package (which returns typed ``DataLayer`` objects)
-    identically -- both expose ``.data``, ``.timestamps``, ``.categories`` ...
+    Holds the fields of a FireDataForge ``DataLayer`` read with bare `numpy`, so
+    the rest of this module treats it like the typed ``DataLayer`` the optional
+    `firedataforge` package returns -- both expose ``.data``, ``.timestamps``,
+    ``.categories`` ...
     """
 
     def __init__(self, payload: dict):
@@ -131,8 +132,53 @@ class _DictLayer:
             raise AttributeError(name) from exc
 
 
+#: Layer file extensions, current format first (``.npy``: FireDataForge 0.1).
+_LAYER_EXTS = (".npz", ".npy")
+
+
+def _layer_path(event_dir: str, name: str) -> Optional[str]:
+    """Path of layer ``name`` in ``event_dir``, or ``None`` if it has no file."""
+    for ext in _LAYER_EXTS:
+        path = os.path.join(event_dir, name + ext)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _decode(obj):
+    """Undo FireDataForge's JSON tagging of datetimes, tuples, arrays and dicts."""
+    if isinstance(obj, list):
+        return [_decode(v) for v in obj]
+    if isinstance(obj, dict):
+        kind = obj.get("__fdf_type__")
+        if kind == "datetime":
+            return datetime.fromisoformat(obj["value"])
+        if kind == "tuple":
+            return tuple(_decode(v) for v in obj["value"])
+        if kind == "ndarray":
+            return np.asarray(obj["value"], dtype=obj["dtype"]).reshape(obj["shape"])
+        if kind == "dict":
+            return {_decode(k): _decode(v) for k, v in obj["items"]}
+        return {k: _decode(v) for k, v in obj.items()}
+    return obj
+
+
+def _load_npz(path: str) -> _DictLayer:
+    """Read a FireDataForge 0.2+ ``.npz`` layer with `numpy` alone (no pickle)."""
+    with np.load(path) as handle:
+        meta = _decode(json.loads(handle["meta"].item()))
+        layout = meta.pop("layout", "stacked")
+        if layout == "stacked":
+            meta["data"] = list(handle["data"])
+        elif layout == "ragged":
+            frames = [k for k in handle.files if k.startswith("data_")]
+            meta["data"] = [handle[k] for k in sorted(frames, key=lambda k: int(k[5:]))]
+        # layout "json" (task_info) keeps its data in the metadata itself.
+    return _DictLayer(meta)
+
+
 def _load_layer(path: str):
-    """Load one FireDataForge ``.npy`` layer as a uniform attribute object.
+    """Load one FireDataForge layer file as a uniform attribute object.
 
     Prefers `firedataforge.load_numpy` (typed ``DataLayer``) when the package is
     importable, and otherwise falls back to a plain `numpy` load so that
@@ -144,6 +190,8 @@ def _load_layer(path: str):
 
         return firedataforge.load_numpy(path)
     except Exception:  # ImportError, or any firedataforge-side load issue
+        if path.endswith(".npz"):
+            return _load_npz(path)
         return _DictLayer(np.load(path, allow_pickle=True).item())
 
 
@@ -207,21 +255,21 @@ class FireDataForgeEvent:
 
         Parameters:
             event_dir (str): Path to an event output directory containing the
-                ``<layer>.npy`` files (e.g. ``"output/CA3432611848120191010"``).
+                ``<layer>.npz`` files (e.g. ``"output/CA3432611848120191010"``).
 
         Raises:
             FileNotFoundError: If ``event_dir`` does not exist or has no
-                ``task_info.npy`` describing the grid.
+                ``task_info`` file describing the grid.
         """
         if not os.path.isdir(event_dir):
             raise FileNotFoundError(f"Not a FireDataForge event directory: {event_dir}")
         self.event_dir = event_dir
         self._cache: dict = {}
 
-        info_path = os.path.join(event_dir, "task_info.npy")
-        if not os.path.exists(info_path):
+        info_path = _layer_path(event_dir, "task_info")
+        if info_path is None:
             raise FileNotFoundError(
-                f"{event_dir} is missing task_info.npy; is it a FireDataForge event?")
+                f"{event_dir} has no task_info.npz (or .npy); is it a FireDataForge event?")
         meta = dict(_load_layer(info_path).data[0])
 
         self.event_id = meta.get("event_id", os.path.basename(event_dir.rstrip("/")))
@@ -237,8 +285,8 @@ class FireDataForgeEvent:
     # -- raw layer access ---------------------------------------------------
 
     def has(self, name: str) -> bool:
-        """Return ``True`` if the event produced a ``<name>.npy`` layer."""
-        return os.path.exists(os.path.join(self.event_dir, f"{name}.npy"))
+        """Return ``True`` if the event produced a ``name`` layer."""
+        return _layer_path(self.event_dir, name) is not None
 
     def layer(self, name: str):
         """Return the raw layer object for ``name`` (a ``DataLayer``-like view).
@@ -250,8 +298,8 @@ class FireDataForgeEvent:
             FileNotFoundError: If the layer was not produced for this event.
         """
         if name not in self._cache:
-            path = os.path.join(self.event_dir, f"{name}.npy")
-            if not os.path.exists(path):
+            path = _layer_path(self.event_dir, name)
+            if path is None:
                 raise FileNotFoundError(
                     f"Layer '{name}' not found in {self.event_dir}")
             self._cache[name] = _load_layer(path)
@@ -275,9 +323,10 @@ class FireDataForgeEvent:
         return getattr(self.layer(name), "timestamps", None)
 
     def available_layers(self) -> list:
-        """Return the sorted names of every ``.npy`` layer in the directory."""
-        return sorted(
-            f[:-4] for f in os.listdir(self.event_dir) if f.endswith(".npy"))
+        """Return the sorted names of every layer in the directory."""
+        return sorted({
+            os.path.splitext(f)[0] for f in os.listdir(self.event_dir)
+            if f.endswith(_LAYER_EXTS)})
 
     # -- WildfireModel inputs ----------------------------------------------
 
@@ -690,7 +739,7 @@ def load_event(event_dir: str) -> FireDataForgeEvent:
     Thin convenience wrapper around [`FireDataForgeEvent`][pytorchfire.firedataforge.FireDataForgeEvent].
 
     Parameters:
-        event_dir (str): Path to an event directory containing ``<layer>.npy``
+        event_dir (str): Path to an event directory containing ``<layer>.npz``
             files (e.g. ``"output/CA3432611848120191010"``).
 
     Returns:
