@@ -6,80 +6,24 @@ from einops import repeat
 from torch import nn
 
 if TYPE_CHECKING:
-    # This import is only executed by type checkers; it will not run at runtime.
-    from model import WildfireModel
+    from .model import WildfireModel
 
 
 class BaseTrainer:
-    """
-    Base class for training a WildfireModel.
+    """Base trainer for calibrating a [`WildfireModel`][pytorchfire.WildfireModel].
 
     Attributes:
-        model (WildfireModel):
-            The model to train.
-
-        lr (float):
-            The learning rate for the optimizer.
-
-            The optimal learning rate depends on the model and the dataset.
-            We recommend using a learning rate between `1e-2` to `4e-3`.
-
-            Higher learning rates can speed up training, but might lead to instability.
-
-        optimizer (torch.optim.Optimizer):
-            The optimizer to use for training.
-
-            We recommend using `torch.optim.AdamW` as the optimizer.
-
-            Changing the optimizer may require changing the `lr` parameter.
-
-        max_epochs (int):
-            The maximum number of epochs to train for.
-
-            We recommend using a minimum of 10 epochs.
-
-        max_steps (int):
-            The maximum number of steps to train for.
-
-            This is a general upper limit for the number of steps to train for if you are not using customized epochs.
-
-        steps_update_interval (int):
-            The number of steps after which to update the model.
-
-            This parameter depends on the number of data points.
-
-            For example, if you have 200 data points, you can set this to 10. This will update the model every 10 steps.
-            Making the number of epochs 20.
-
-        update_steps_first (int):
-            The number of steps to update the model at the beginning.
-
-        update_steps_last (int):
-            The number of steps to update the model at the end.
-
-        update_steps_in_between (int):
-            The number of steps to update the model in between the first and last steps.
-
-        device (torch.device):
-            The device to use for training.
-
-            We recommend using `torch.device('cuda')` if you have a GPU.
-
-        seed (int):
-            The seed to use for reproducibility.
-
-    Examples:
-        ```python
-        import torch
-        from pytorchfire import WildfireModel, BaseTrainer
-
-        model = WildfireModel()
-
-        trainer = BaseTrainer(model)
-
-        trainer.train()
-        trainer.evaluate()
-        ```
+        model (WildfireModel): Model to calibrate.
+        lr (float): Optimizer learning rate (recommended `4e-3` to `1e-2`).
+        optimizer (torch.optim.Optimizer): Optimizer (defaults to `AdamW`).
+        max_epochs (int): Training epochs (recommended `>= 10`).
+        max_steps (int): Maximum simulation steps per rollout.
+        steps_update_interval (int): Step increment per iteration inside an epoch.
+        update_steps_first (int): Initial steps attached to the autograd graph.
+        update_steps_last (int): Final steps attached to the autograd graph.
+        update_steps_in_between (int): Evenly spaced intermediate steps attached to the autograd graph.
+        device (torch.device): Training device.
+        seed (int | None): Optional RNG seed.
     """
 
     model: 'WildfireModel'
@@ -96,26 +40,14 @@ class BaseTrainer:
 
     def __init__(self, model: 'WildfireModel', optimizer: torch.optim.Optimizer = None,
                  device: torch.device = torch.device('cpu')):
-        """
-        Initialize the trainer.
-
-        Parameters:
-            model (WildfireModel):
-                The model to train.
-
-            optimizer (torch.optim.Optimizer):
-                The optimizer to use for training.
-
-            device (torch.device):
-                The device to use for training.
-        """
+        """Initialize the trainer with `model`, optional `optimizer` (default `AdamW`), and `device`."""
         self.model = model
         self.lr = 0.005
         if optimizer is None:
             optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.lr)
         self.optimizer = optimizer
         self.max_epochs = 10
-        self.max_steps = 300  # [0, 199]
+        self.max_steps = 300
         self.steps_update_interval = 10
 
         self.update_steps_first = 3
@@ -126,9 +58,7 @@ class BaseTrainer:
         self.seed = None
 
     def reset(self):
-        """
-        Reset the model and optimizer.
-        """
+        """Reset model state and reinitialize `AdamW` with `self.lr`."""
         self.model.reset(seed=self.seed)
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=self.lr)
 
@@ -136,25 +66,7 @@ class BaseTrainer:
     @cache
     def steps_to_attach(max_steps: int, update_steps_first: int, update_steps_last: int,
                         update_steps_in_between: int) -> list[int]:
-        """
-        Get the steps to attach the model.
-
-        Parameters:
-            max_steps (int):
-                The maximum number of steps to train for.
-
-            update_steps_first (int):
-                The number of steps to update the model at the beginning.
-
-            update_steps_last (int):
-                The number of steps to update the model at the end.
-
-            update_steps_in_between (int):
-                The number of steps to update the model in between the first and last steps.
-
-        Returns:
-            The steps to attach to the accumulator.
-        """
+        """Return sorted step indices whose ignition probabilities are attached to `accumulator`."""
         if max_steps <= update_steps_first + update_steps_last + update_steps_in_between:
             return sorted(range(max_steps))
         update_steps = set()
@@ -172,61 +84,27 @@ class BaseTrainer:
         return sorted(update_steps)
 
     def check_if_attach(self, current_steps: int, max_steps: int) -> bool:
-        """
-        Check if current step should be attached to the accumulator.
-
-        Parameters:
-            current_steps (int):
-                The current step.
-
-            max_steps (int):
-                The maximum number of steps to train for.
-
-        Returns:
-            Whether the current step should be attached to the accumulator.
-        """
+        """Return whether `current_steps` should be attached to the autograd graph."""
         return current_steps in self.steps_to_attach(max_steps, self.update_steps_first, self.update_steps_last,
                                                      self.update_steps_in_between)
 
     @staticmethod
     def criterion(inputs: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        """
-        Calculate the loss.
-
-        Parameters:
-            inputs (torch.Tensor):
-                The input tensor.
-
-                - dtype: `torch.float`
-                - shape: `[Height, Width]`
-
-            target (torch.Tensor):
-                The target tensor.
-
-                - dtype: `torch.float`
-                - shape: `[Height, Width]`
-
-        Returns:
-            The loss.
-
-                - dtype: `torch.float`
-                - shape: `[]`
-        """
+        """Compute bounding-box cropped `BCEWithLogitsLoss + pooled MSELoss` between `[H, W]` float tensors."""
         inputs = inputs.float()
         target = target.float()
 
         non_zero_indices = torch.nonzero(inputs + target)
-        min_row, min_col = non_zero_indices.min(dim=0)[0]
-        max_row, max_col = non_zero_indices.max(dim=0)[0]
-        inputs = inputs[min_row:max_row + 1, min_col:max_col + 1]
-        target = target[min_row:max_row + 1, min_col:max_col + 1]
+        if non_zero_indices.numel() > 0:
+            min_row, min_col = non_zero_indices.min(dim=0)[0]
+            max_row, max_col = non_zero_indices.max(dim=0)[0]
+            inputs = inputs[min_row:max_row + 1, min_col:max_col + 1]
+            target = target[min_row:max_row + 1, min_col:max_col + 1]
 
-        # BCE Loss
         bce_loss_fn = nn.BCEWithLogitsLoss()
         bce_loss = bce_loss_fn(inputs, target)
 
-        # MSE Loss
-        window_size = 4
+        window_size = min(4, inputs.shape[0], inputs.shape[1])
         stride = window_size
 
         inputs = repeat(inputs, 'h w -> 1 1 h w')
@@ -243,16 +121,7 @@ class BaseTrainer:
         return bce_loss + mse_loss
 
     def backward(self, loss: torch.Tensor):
-        """
-        Perform the backward pass.
-
-        Parameters:
-            loss (torch.Tensor):
-                The loss to back-propagate.
-
-                - dtype: `torch.float`
-                - shape: `[]`
-        """
+        """Back-propagate scalar `loss`, step optimizer, and clamp physical parameters to valid bounds."""
         loss.backward()
         self.optimizer.step()
         self.optimizer.zero_grad()
@@ -265,16 +134,7 @@ class BaseTrainer:
             self.model.p_h.clamp_(min=0.2, max=1.0)
 
     def train(self):
-        """
-        Train the model.
-
-        This method is a placeholder. Implement this method in your subclass.
-
-        You can do in-place operations on the model in this method.
-
-        E.g., `model.wind_velocity = torch.rand_like(model.wind_velocity)`, or `model.a.data = torch.rand(())`
-        """
-
+        """Placeholder training loop; override in a subclass to supply real targets and dynamic inputs."""
         print('Modify the train method to train your model')
 
         # Remove this line after implementing the train method
@@ -296,7 +156,7 @@ class BaseTrainer:
                     self.model.compute(attach=self.check_if_attach(steps, iter_max_steps))
 
                 outputs = self.model.accumulator
-                targets = self.model.accumulator  # replace your target here
+                targets = self.model.accumulator  # replace with your target
 
                 loss = self.criterion(outputs, targets)
                 running_loss += loss.item()
@@ -311,16 +171,7 @@ class BaseTrainer:
                 )
 
     def evaluate(self):
-        """
-        Evaluate the model.
-
-        This method is a placeholder. Implement this method in your subclass.
-
-        You can do in-place operations on the model in this method.
-
-        E.g., `model.wind_velocity = torch.rand_like(model.wind_velocity)`, or `model.a.data = torch.rand(())`
-        """
-
+        """Placeholder evaluation loop; override in a subclass to log or compare against observations."""
         print('Modify the evaluate method to evaluate your model')
 
         self.reset()

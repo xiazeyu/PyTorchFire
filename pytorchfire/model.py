@@ -7,19 +7,14 @@ DEFAULT_SIZE = 500
 
 # noinspection PyAttributeOutsideInit
 class WildfireModel(nn.Module):
-    """
-    A model for predicting wildfire spread based on various input features.
-    The model extends the PyTorch `nn.Module` and is tailored to perform both prediction and parameter calibration.
+    """Differentiable GPU-accelerated wildfire Cellular Automata (CA) model.
 
-    The model is based on the paper
-    [A Cellular Automata Model for Forest Fire Spread Prediction: The Case of the Wildfire That Swept Through Spetses
-    Island in 1990](https://doi.org/10.1016/j.amc.2008.06.046).
-
-    The model uses the following formula to calculate the probability of a cell propagating fire to its neighbors:
+    Based on [Alexandridis et al. (2008)](https://doi.org/10.1016/j.amc.2008.06.046).
+    Cell-to-neighbor propagation probability:
 
     $$ p_\\text{propagate} = p_h (1 + p_\\text{veg}) (1 + p_\\text{den}) (1 + p_\\text{fuel}) p_w p_s p_t $$
 
-    in which,
+    where:
 
     $$ p_w = \\exp(c_1 V_w) \\exp(c_2 V_w (\\cos(\\theta_w) - 1)) $$
 
@@ -27,186 +22,44 @@ class WildfireModel(nn.Module):
 
     $$ p_t = \\exp(c_3 \\cdot (T - T_\\text{ref}) / (T_\\text{ref} + 273.15)) $$
 
-    The model also uses the following formula to correct the probability into correct range:
+    Mapped into the unit interval via:
 
-    $$ f_p(x) = \\tanh(c \\cdot x) \\text{, where } c=1.1486328125$$
+    $$ f_p(x) = \\tanh(c \\cdot x) \\text{, where } c=1.1486328125 $$
 
-    To calculate the probability of a cell igniting by its neighbors, the model uses the following formula:
+    and combined across 8 neighbors:
 
     $$ p_{\\text{ignite}, i} = 1 - \\prod_{j=1}^{8} (1 - p_{\\text{propagate}, i, j}) $$
 
     Attributes:
-        keep_acc_mask (bool):
-            If True, the accumulator mask will be kept in the model.
-
-            - `false`, by default, to speed up the model.
-            - `true` if `model.accumulator_mask` is needed to see how the rings of cells are accumulated.
-
-        a (torch.Parameter):
-            The scaling factor for ground elevation.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        p_h (torch.Parameter):
-            The probability that a fire propagate from a burning cell to an adjacent cell under normal conditions.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        c_1 (torch.Parameter):
-            The scaling factor for wind velocity.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        c_2 (torch.Parameter):
-            The scaling factor for wind direction.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        c_3 (torch.Parameter):
-            The scaling factor for temperature anomaly.
-
-            Controls how strongly deviations from the reference temperature amplify fire spread.
-            A value of 0 disables the temperature effect entirely.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        T_ref (torch.Tensor):
-            Per-cell reference temperature used to compute the temperature anomaly. Unit is degrees Celsius.
-
-            The anomaly is computed cell-wise as ``(temperature - T_ref) / (T_ref + 273.15)``, so fire spread
-            is amplified where current temperature exceeds the local baseline and suppressed where it
-            falls below.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        temperature (torch.Tensor):
-            Ambient temperature at each cell. Unit is degrees Celsius.
-
-            Static unless you update it yourself between steps (as the examples do for wind).
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        p_continue (torch.Parameter):
-            The probability that a burning cell continue to burn at next time step.
-
-            This is NOT a learnable parameter.
-
-            The parameter affects the shape of boundary according to
-            [Li's experiment](https://github.com/XC-Li/Parallel_CellularAutomaton_Wildfire#interesting-findings).
-
-            We confirmed this by our observation, and we found this parameter doesn't have a great impact on
-            the affected area.
-
-            - dtype: `torch.float`
-            - shape: `[]`
-
-        p_veg (torch.Tensor):
-            The scaling factor for vegetation type.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        p_den (torch.Tensor):
-            The scaling factor for vegetation density.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        p_fuel (torch.Tensor):
-            Per-cell fire behavior fuel model scaling factor derived from the
-            Scott & Burgan 40 (SB40) fuel model system.
-
-            Values are in [0.0, 1.0], mapped from LANDFIRE FBfm40 codes using the
-            published SB40 rate-of-spread index.
-
-            Enters ``p_propagate`` as ``(1 + p_fuel)``, consistent with the
-            ``(1 + p_veg)`` and ``(1 + p_den)`` terms. A value of 0.0
-            (non-burnable cells: urban, water, bare rock) yields a factor of 1.0,
-            contributing no amplification. Higher values (e.g. 0.80 for SH7 very
-            high load dry shrub) strongly amplify propagation probability.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        wind_velocity (torch.Tensor):
-            The wind velocity. Unit is m/s.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        wind_towards_direction (torch.Tensor):
-            The wind direction. Starting from East and going counterclockwise in degrees.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        slope (torch.Tensor):
-            The slope of the cell to its neighboring cells. Unit is degrees.
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width, 3, 3]`
-
-        initial_ignition (torch.Tensor):
-            The initial ignition of the cells.
-
-            - dtype: `torch.bool`
-            - shape: `[Height, Width]`
-
-        state (torch.Tensor):
-            The state of the cells.
-
-            The first dimension saves if the cell is burning, the second dimension saves if the cell has burnt out.
-
-            | Description | Channel 0 | Channel 1 |
-            |:---:|:---:|:---:|
-            | burnable | 0 | 0 |
-            | burning | 1 | 0 |
-            | burned | 0 | 1 |
-
-            - dtype: `torch.bool`
-            - shape: `[2, Height, Width]`
-
-        accumulator (torch.Tensor):
-            The accumulator of the cells.
-
-            The accumulator is used to accumulate the rings of cells for parameter calibration
-            (used for back-propagation).
-
-            - dtype: `torch.float`
-            - shape: `[Height, Width]`
-
-        accumulator_mask (torch.Tensor):
-            The mask of the accumulator.
-            This attribute will only be created if `model.keep_acc_mask` is `true`.
-            And it is typically used for visualization only.
-
-            - dtype: `torch.bool`
-            - shape: `[Height, Width]`
-
-        seed (int):
-            The seed for random number generator.
-
-            Manually change this attribute will not affect the random number generator.
-            It has to be changed by `model._initialize_seed(seed)`, or `model.reset(seed)` method.
+        keep_acc_mask (bool): Keep `accumulator_mask` for visualization (default `False`).
+        a (nn.Parameter): Scalar slope scaling factor (`[]`, float).
+        p_h (nn.Parameter): Scalar baseline propagation probability (`[]`, float).
+        c_1 (nn.Parameter): Scalar wind velocity scaling factor (`[]`, float).
+        c_2 (nn.Parameter): Scalar wind direction scaling factor (`[]`, float).
+        c_3 (nn.Parameter): Scalar temperature anomaly scaling factor (`[]`, float; `0` disables).
+        p_continue (nn.Parameter): Non-learnable probability a burning cell stays burning (`[]`, float).
+        p_veg (torch.Tensor): Vegetation-type factor (`[H, W]`, float).
+        p_den (torch.Tensor): Vegetation-density factor (`[H, W]`, float).
+        p_fuel (torch.Tensor): SB40 fuel model factor in `[0, 1]` (`[H, W]`, float; default `0.0`).
+        wind_velocity (torch.Tensor): Wind speed in m/s (`[H, W]`, float).
+        wind_towards_direction (torch.Tensor): Wind direction in degrees CCW from +x / East (`[H, W]`, float).
+        slope (torch.Tensor): Neighbor slopes in degrees (`[H, W, 3, 3]`, float).
+        temperature (torch.Tensor): Ambient temperature in °C (`[H, W]`, float; default `20.0`).
+        T_ref (torch.Tensor): Reference temperature in °C (`[H, W]`, float; default `20.0`).
+        initial_ignition (torch.Tensor): Initial burning mask (`[H, W]`, bool).
+        state (torch.Tensor): Cell states (`[2, H, W]`, bool): `[0, 0]` burnable, `[1, 0]` burning, `[0, 1]` burned.
+        accumulator (torch.Tensor): Soft burn accumulator for backpropagation (`[H, W]`, float, training mode).
+        accumulator_mask (torch.Tensor): Mask of accumulated rings (`[H, W]`, bool, when `keep_acc_mask=True`).
+        seed (int): RNG seed (update via `reset(seed)`).
 
     Examples:
         ```python
         from pytorchfire import WildfireModel
 
-        model = WildfireModel() # Create a model with default parameters and environment data
-        model = model.cuda() # Move the model to GPU
-        # model.reset(seed=seed) # Reset the model with a seed
-        for _ in range(100): # Run the model for 100 steps
-            model.compute() # Compute the next state
+        model = WildfireModel().cuda()
+        for _ in range(100):
+            model.compute()
         ```
-
     """
 
     keep_acc_mask: bool
@@ -231,69 +84,15 @@ class WildfireModel(nn.Module):
     seed: int
 
     def __init__(self, env_data: dict = None, params: dict = None, keep_acc_mask: bool = False):
-        """
-        Initialize the WildfireModel.
+        """Initialize the wildfire CA model.
 
         Parameters:
-            env_data (dict):
-                The environment data for the model.
-
-                - `p_veg` (torch.Tensor): The scaling factor for vegetation type.
-                - `p_den` (torch.Tensor): The scaling factor for vegetation density.
-                - `p_fuel` (torch.Tensor): Per-cell SB40 fuel model scaling factor, shape ``[Height, Width]``.
-                    Defaults to ``0.0`` at every cell (neutral — no fuel amplification) when not provided.
-                - `wind_velocity` (torch.Tensor): The wind velocity. Unit is m/s.
-                - `wind_towards_direction` (torch.Tensor): The wind direction. Starting from East and going
-                    counterclockwise in degrees.
-                - `slope` (torch.Tensor): The slope of the cell to its neighboring cells. Unit is degrees.
-                - `temperature` (torch.Tensor): Ambient temperature. Unit is degrees Celsius.
-                    Defaults to ``20.0`` at every cell when not provided.
-                - `T_ref` (torch.Tensor): Per-cell reference temperature. Unit is degrees Celsius.
-                    Defaults to ``20.0`` at every cell when not provided.
-                - `initial_ignition` (torch.Tensor): The initial ignition of the cells.
-
-            params (dict):
-                The parameters for the model.
-
-                - `a` (torch.float): The scaling factor for ground elevation.
-                - `p_h` (torch.float): The probability that a fire propagate from a burning cell to an adjacent cell
-                    under normal conditions.
-                - `c_1` (torch.float): The scaling factor for wind velocity.
-                - `c_2` (torch.float): The scaling factor for wind direction.
-                - `c_3` (torch.float): The scaling factor for temperature anomaly. Defaults to ``0.0`` (disabled).
-                - `p_continue` (torch.float): The probability that a burning cell continue to burn at next time step.
-
-            keep_acc_mask (bool):
-                If `true`, the accumulator mask will be kept in the model.
-
-                - `false`, by default, to speed up the model.
-                - `true` if `model.accumulator_mask` is needed to see how the rings of cells are accumulated.
-
-        Examples:
-            ```python
-            SIZE = 500
-            environment_data = {
-                'p_veg': torch.rand(SIZE, SIZE),
-                'p_den': torch.rand(SIZE, SIZE),
-                'wind_velocity': torch.rand(SIZE, SIZE) * 10,
-                'wind_towards_direction': torch.rand(SIZE, SIZE) * 360,
-                'slope': torch.rand(SIZE, SIZE, 3, 3) * 90,
-                'p_fuel': torch.rand(SIZE, SIZE),
-                'temperature': torch.ones(SIZE, SIZE) * 25.0,
-                'T_ref': torch.ones(SIZE, SIZE) * 20.0,
-                'initial_ignition': torch.rand(SIZE, SIZE) > .9,
-            }
-
-            parameters = {
-                'a': torch.tensor(.1),
-                'p_h': torch.tensor(.3),
-                'c_1': torch.tensor(.1),
-                'c_2': torch.tensor(.1),
-                'c_3': torch.tensor(.0),
-                'p_continue': torch.tensor(.3),
-            }
-            model = WildfireModel(env_data=environment_data, params=parameters)
-            ```
+            env_data (dict): Optional overrides for `p_veg`, `p_den`, `p_fuel`,
+                `wind_velocity`, `wind_towards_direction`, `slope`, `temperature`,
+                `T_ref`, and `initial_ignition`.
+            params (dict): Optional scalar overrides for `a`, `p_h`, `c_1`, `c_2`,
+                `c_3`, and `p_continue`.
+            keep_acc_mask (bool): Store `accumulator_mask` during training (default `False`).
         """
         super(WildfireModel, self).__init__()
 
@@ -305,7 +104,7 @@ class WildfireModel(nn.Module):
         self.register_parameter('p_h', nn.Parameter(params.get('p_h', torch.tensor(.3))))
         self.register_parameter('c_1', nn.Parameter(params.get('c_1', torch.tensor(.0))))
         self.register_parameter('c_2', nn.Parameter(params.get('c_2', torch.tensor(.0))))
-        # default follows c_2's device/dtype so callers that never pass c_3 keep working on GPU
+        # Match c_2's device/dtype so callers omitting c_3 work on GPU.
         self.register_parameter('c_3', nn.Parameter(params.get('c_3', torch.zeros_like(self.c_2.data))))
         self.register_parameter('p_continue',
                                 nn.Parameter(params.get('p_continue', torch.tensor(.3)), requires_grad=False))
@@ -331,9 +130,7 @@ class WildfireModel(nn.Module):
         self.sanity_check()
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        # Checkpoints saved before the temperature / SB40 factors have none of these keys.
-        # Fill neutral values (c_3 = 0, p_fuel = 0, temperature == T_ref) so they load with strict=True
-        # and behave exactly as they did; new-format checkpoints are left untouched.
+        # Back-fill neutral defaults for legacy checkpoints saved before c_3/p_fuel/temperature.
         new_keys = [prefix + k for k in ('c_3', 'p_fuel', 'temperature', 'T_ref')]
         p_veg, c_2 = state_dict.get(prefix + 'p_veg'), state_dict.get(prefix + 'c_2')
         if p_veg is not None and c_2 is not None and not any(k in state_dict for k in new_keys):
@@ -344,20 +141,7 @@ class WildfireModel(nn.Module):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def sanity_check(self):
-        """
-        Perform sanity checks on the model.
-
-        This method checks if all parameters and buffers have the correct shape and device.
-
-        Raises:
-            AssertionError: If the model is not properly initialized.
-
-        Examples:
-            ```python
-            model = WildfireModel()
-            model.sanity_check()
-            ```
-        """
+        """Assert consistent shapes, dtypes, and devices across all parameters and buffers."""
         assert self.a.shape == self.p_h.shape == self.c_1.shape == self.c_2.shape == self.c_3.shape == self.p_continue.shape == ()
         assert (
                 self.p_veg.shape == self.p_den.shape == self.p_fuel.shape == self.wind_velocity.shape == self.wind_towards_direction.shape == self.temperature.shape == self.T_ref.shape == self.initial_ignition.shape)
@@ -393,20 +177,7 @@ class WildfireModel(nn.Module):
         return seed
 
     def reset(self, seed: int = None):
-        """
-        Reset the model with a new seed.
-
-        Parameters:
-            seed (int):
-                The seed for random number generator.
-                If not provided, a new seed will be generated.
-
-        Examples:
-            ```python
-            model = WildfireModel()
-            model.reset(seed=123)
-            ```
-        """
+        """Reset simulation state, accumulator, and RNG (generates a new seed if omitted)."""
         self.sanity_check()
 
         self.state = self._initialize_state(self.initial_ignition)
@@ -417,48 +188,28 @@ class WildfireModel(nn.Module):
         self.seed = self._initialize_seed(seed)
 
     def detach_accumulator(self):
-        """
-        Detach the accumulator from the computation graph.
-
-        This method is used to detach the accumulator from the computation graph to avoid memory leak or out of memory.
-
-        This method will not affect the model's behavior on simulation, and the accumulator can still be attached
-        in the next step.
-
-        Examples:
-            ```python
-            model = WildfireModel()
-            model.compute(attach=True)
-            model.detach_accumulator()
-            model.compute(attach=True)
-            ```
-        """
+        """Detach `accumulator` from the autograd graph while keeping it differentiable for future steps."""
         if self.training:
             self.accumulator = self.accumulator.detach().clone().requires_grad_(True)
 
     def p_ignite(self) -> torch.Tensor:
-        """
-        Calculate the probability of a cell igniting by its neighbors.
-
-        The returned tensor is connected to the computation graph, and it can be used for back-propagation.
-
-        Returns:
-            The probability of a cell igniting by its neighbors.
-
-                - dtype: `torch.float`
-                - shape: `[Height, Width]`
-
-        Examples:
-            ```python
-            model = WildfireModel()
-            p_ignite = model.p_ignite()
-            ```python
-        """
+        """Return differentiable per-cell ignition probability (`[H, W]`, float) from current neighbors."""
         burning, _ = self.state
 
-        p_s = torch.exp(self.a * self.slope)
+        # Shift directional slope factors from source cell to target cell so
+        # p_s[dst, a, b] uses the slope from the burning source into dst.
+        p_s_raw = torch.exp(self.a * self.slope)
+        p_s = torch.ones_like(p_s_raw)
+        p_s[:-1, :-1, 0, 0] = p_s_raw[1:, 1:, 0, 0]
+        p_s[:-1, :, 0, 1] = p_s_raw[1:, :, 0, 1]
+        p_s[:-1, 1:, 0, 2] = p_s_raw[1:, :-1, 0, 2]
+        p_s[:, :-1, 1, 0] = p_s_raw[:, 1:, 1, 0]
+        p_s[:, 1:, 1, 2] = p_s_raw[:, :-1, 1, 2]
+        p_s[1:, :-1, 2, 0] = p_s_raw[:-1, 1:, 2, 0]
+        p_s[1:, :, 2, 1] = p_s_raw[:-1, :, 2, 1]
+        p_s[1:, 1:, 2, 2] = p_s_raw[:-1, :-1, 2, 2]
 
-        # to be used to calculate the angle between wind and fire direction
+        # Neighbor propagation angles (deg CCW from +x / East).
         wind_offset = torch.tensor([[3, 2, 1], [4, 0, 0], [5, 6, 7]], device=p_s.device) * 45
 
         wind_offset_tiled = repeat(wind_offset, 'c1 c2 -> 1 1 c1 c2', c1=3, c2=3)
@@ -478,7 +229,7 @@ class WildfireModel(nn.Module):
         prob_like_act_c = 1.1486328125
         p_propagate = torch.tanh(prob_like_act_c * p_propagate)
 
-        # out-of-bounds access in p_propagate is avoided by the slicing, and in state will result in 0
+        # Gather neighbor propagation probabilities without out-of-bounds access.
         p_out = torch.zeros_like(p_propagate)
         p_out[:-1, :-1, 0, 0] = torch.where(burning[1:, 1:], p_propagate[:-1, :-1, 0, 0], 0)
         p_out[:-1, :, 0, 1] = torch.where(burning[1:, :], p_propagate[:-1, :, 0, 1], 0)
@@ -493,14 +244,11 @@ class WildfireModel(nn.Module):
         return p_out
 
     def compute(self, attach: bool = False):
-        """
-        Compute the next state of the cells.
+        """Advance the CA by one step.
 
         Parameters:
-            attach (bool):
-                If `true`, all newly ignited cells in current step will be attached to the accumulator.
+            attach (bool): Attach newly ignited cells' probabilities to `accumulator` for backprop.
         """
-
         burning, burned = self.state
         new_state = self.state.clone()
         new_burning, new_burned = new_state
@@ -508,7 +256,6 @@ class WildfireModel(nn.Module):
         p_ignite = self.p_ignite()
         rand_propagate, rand_continue = torch.rand_like(p_ignite), torch.rand_like(p_ignite)
 
-        # burnable cells have p_burn probability to become burning
         burnable = ~(burning | burned)
         new_burning_digits = torch.where(burnable, nn.functional.relu(p_ignite - rand_propagate), 0)
         new_burning_mask = new_burning_digits > 0
@@ -522,7 +269,6 @@ class WildfireModel(nn.Module):
                 self.accumulator = self.accumulator + torch.where(new_burning_mask, p_ignite.detach(), 0)
         new_burning[new_burning_mask] = True
 
-        # burning cells have p_continue probability to continue burning
         will_burn_out_digits = torch.where(burning, nn.functional.relu(rand_continue - self.p_continue), 0)
         will_burn_out_mask = will_burn_out_digits > 0
         new_burning[will_burn_out_mask] = False

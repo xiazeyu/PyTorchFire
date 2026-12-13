@@ -1,143 +1,91 @@
 # PyTorchFire: A GPU-Accelerated Wildfire Simulator with Differentiable Cellular Automata
 
-
 [![Hatch project](https://img.shields.io/badge/%F0%9F%A5%9A-Hatch-4051b5.svg)](https://github.com/pypa/hatch)
 [![PyPI - Version](https://img.shields.io/pypi/v/pytorchfire)](https://pypi.org/project/pytorchfire/)
 [![Read the Docs](https://readthedocs.org/projects/pytorchfire/badge/)](https://pytorchfire.readthedocs.io/)
 
-[![Paper doi](https://img.shields.io/badge/Paper%20DOI-10.1016%2Fj.envsoft.2025.106401-blue)](https://doi.org/10.1016/j.envsoft.2025.106401)
+[![Paper DOI](https://img.shields.io/badge/Paper%20DOI-10.1016%2Fj.envsoft.2025.106401-blue)](https://doi.org/10.1016/j.envsoft.2025.106401)
 [![Paper license](http://mirrors.creativecommons.org/presskit/buttons/80x15/svg/by.svg)](http://creativecommons.org/licenses/by/4.0/)
-
 [![Code DOI](https://img.shields.io/badge/Code_DOI-10.5281%2Fzenodo.13132218-blue)](https://doi.org/10.5281/zenodo.13132218)
-[![Dataset DOI](https://img.shields.io/badge/Dataset_DOI-10.17632%2Fnx2wsksp9k.1-blue)](https://doi.org/10.17632/nx2wsksp9k.1)
+[![Dataset DOI](https://img.shields.io/badge/Dataset_DOI-10.17632%2Fnx2wsksp9k.2-blue)](https://doi.org/10.17632/nx2wsksp9k.2)
 
-## About The Project
+## Overview
 
-Accurate and rapid prediction of wildfire trends is crucial for effective management and mitigation. However, the stochastic nature of fire propagation poses significant challenges in developing reliable simulators. In this paper, we introduce PyTorchFire, an open-access, PyTorch-based software that leverages GPU acceleration. With our redesigned differentiable wildfire Cellular Automata (CA) model, we achieve millisecond-level computational efficiency, significantly outperforming traditional CPU-based wildfire simulators on real-world-scale fires at high resolution. Real-time parameter calibration is made possible through gradient descent on our model, aligning simulations closely with observed wildfire behavior both temporally and spatially, thereby enhancing the realism of the simulations. Our PyTorchFire simulator, combined with real-world environmental data, demonstrates superior generalizability compared to supervised learning surrogate models. Its ability to predict and calibrate wildfire behavior in real-time ensures accuracy, stability, and efficiency. PyTorchFire has the potential to revolutionize wildfire simulation, serving as a powerful tool for wildfire prediction and management.
+**PyTorchFire** is an open-access, GPU-accelerated wildfire simulator built on a differentiable Cellular Automata (CA) model in PyTorch. It runs high-resolution wildfire simulations in milliseconds and supports gradient-based parameter calibration directly against observed fire perimeters.
 
----
-
-## 🚀 New Companion Tool: FireDataForge
-
-[![Paper DOI](https://img.shields.io/badge/Paper_DOI-10.1109%2FIRI69576.2026.00103-blue.svg)](https://doi.org/10.1109/IRI69576.2026.00103)
-[![Green OA](https://img.shields.io/badge/Green_OA-arXiv%3A2606.21198-b31b1b.svg)](https://arxiv.org/abs/2606.21198)
-[![GitHub Repo](https://img.shields.io/badge/GitHub-FireDataForge-181717?logo=github)](https://github.com/xiazeyu/FireDataForge)
-
-Tired of manually downloading and aligning wildfire data? We are excited to introduce **[FireDataForge](https://github.com/xiazeyu/FireDataForge)**, a unified data pipeline that perfectly complements PyTorchFire. 
-
-FireDataForge solves the preprocessing bottleneck in wildfire research. Simply provide an **MTBS Event ID**, and it will automatically retrieve, harmonize, and align **11 distinct data sources** (including fire behavior, weather, land cover, elevation, and satellite imagery) into analysis-ready NumPy arrays with embedded metadata. 
-
-It is the perfect upstream data provider for your PyTorchFire machine learning models and fire behavior simulations.
-
-**📖 Read the Paper:**
-> **FireDataForge: A Unified Framework for Multi-Source Wildfire Data Retrieval and Integration**  
-> *Zeyu Xia, Lexie Chen, Ye Liu, Huilin Huang*  
-> In *2026 IEEE International Conference on Information Reuse and Integration for Data Science (IEEE IRI 2026)*, pp. 528–531.  
-> Published version: [doi:10.1109/IRI69576.2026.00103](https://doi.org/10.1109/IRI69576.2026.00103)  
-> Open-access version (Green OA): [arXiv:2606.21198](https://arxiv.org/abs/2606.21198)
-
-👉 **[Get started with FireDataForge here!](https://github.com/xiazeyu/FireDataForge)**
-
----
+**Companion data pipeline — [FireDataForge](https://github.com/xiazeyu/FireDataForge):** Given an MTBS Event ID, FireDataForge retrieves and aligns 11 wildfire data sources (perimeters, weather, fuels, terrain, satellite imagery) onto a common grid as `.npz` arrays ready for `pytorchfire.load_event`.
 
 ## Getting Started
-### Notebook Examples
 
-- Wildfire Prediction: [examples/prediction.ipynb](examples/prediction.ipynb) [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xiazeyu/PyTorchFire/blob/main/examples/prediction.ipynb)
-- Parameter Calibration: [examples/calibration.ipynb](examples/calibration.ipynb) [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xiazeyu/PyTorchFire/blob/main/examples/calibration.ipynb)
+### Notebooks
+
+- Wildfire Prediction: [examples/prediction.ipynb](https://github.com/xiazeyu/PyTorchFire/blob/main/examples/prediction.ipynb) [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xiazeyu/PyTorchFire/blob/main/examples/prediction.ipynb)
+- Parameter Calibration: [examples/calibration.ipynb](https://github.com/xiazeyu/PyTorchFire/blob/main/examples/calibration.ipynb) [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xiazeyu/PyTorchFire/blob/main/examples/calibration.ipynb)
 
 ### Installation
 
-Install with minimal dependencies:
-
 ```shell
-pip install pytorchfire
-```
-
-Install with dependencies for examples:
-
-```shell
-pip install 'pytorchfire[examples]'
-```
-
-Install together with the [FireDataForge](https://github.com/xiazeyu/FireDataForge) data pipeline:
-
-```shell
-pip install 'pytorchfire[firedataforge]'
+pip install pytorchfire                    # minimal
+pip install 'pytorchfire[examples]'        # with example dependencies (tqdm, h5py, etc.)
+pip install 'pytorchfire[firedataforge]'   # with the FireDataForge data pipeline (>=0.3)
 ```
 
 ### Quick Start
 
-To perform wildfire prediction:
+Simulation:
 
 ```python
 from pytorchfire import WildfireModel
 
-model = WildfireModel() # Create a model with default parameters and environment data
-model = model.cuda() # Move the model to GPU
-# model.reset(seed=seed) # Reset the model with a seed
-for _ in range(100): # Run the model for 100 steps
-    model.compute() # Compute the next state
+model = WildfireModel().cuda()
+# model.reset(seed=seed)
+for _ in range(100):
+    model.compute()
 ```
 
-To perform parameter calibration:
+Calibration (subclass [`BaseTrainer`](https://pytorchfire.readthedocs.io/en/latest/reference/trainer/) to supply your own target and data loop):
 
 ```python
-import torch
 from pytorchfire import WildfireModel, BaseTrainer
 
 model = WildfireModel()
-
 trainer = BaseTrainer(model)
-
 trainer.train()
 trainer.evaluate()
 ```
 
-### Run on Real Fires from FireDataForge
+### Real Fires via FireDataForge
 
-Point PyTorchFire straight at a [FireDataForge](https://github.com/xiazeyu/FireDataForge) event directory. The
-harmonized terrain, fuel, wind, and observed-ignition layers are mapped onto a
-`WildfireModel` for you — no manual preprocessing:
+Generate an event with FireDataForge (`firedataforge CA3432611848120191010`), then load it directly — reading event outputs needs no extra dependencies beyond base PyTorchFire:
 
 ```python
 import torch
 from pytorchfire import load_event
 
-# An event folder produced by FireDataForge (output/<MTBS event id>)
 event = load_event('output/CA3432611848120191010')
-
-model = event.build_model()   # WildfireModel seeded with the real fire
-model = model.to('cuda' if torch.cuda.is_available() else 'cpu')
+model = event.build_model(device='cuda' if torch.cuda.is_available() else 'cpu')
 for _ in range(100):
     model.compute()
 
-# The observed final perimeter ships with the event — use it as a calibration target
-target = event.target()       # [H, W] bool tensor
+target = event.target()  # [H, W] bool observed final perimeter
 ```
 
-> The reader only needs `numpy` and `torch`, so you can consume FireDataForge
-> outputs without installing the (heavyweight) `firedataforge` package itself.
+Runnable scripts (`firedataforge_calibration.py` requires `tqdm`; `--plot` requires `matplotlib`):
 
-Runnable scripts:
-
-- Simulate a real fire: [examples/firedataforge_simulate.py](examples/firedataforge_simulate.py)
-- Calibrate parameters against the observed perimeter: [examples/firedataforge_calibration.py](examples/firedataforge_calibration.py)
+- [examples/firedataforge_simulate.py](https://github.com/xiazeyu/PyTorchFire/blob/main/examples/firedataforge_simulate.py)
+- [examples/firedataforge_calibration.py](https://github.com/xiazeyu/PyTorchFire/blob/main/examples/firedataforge_calibration.py)
 
 ```shell
 python examples/firedataforge_simulate.py /path/to/output/CA3432611848120191010
 python examples/firedataforge_calibration.py /path/to/output/CA3432611848120191010 --device cuda:0
 ```
 
-## API Documents
+## Documentation & Dataset
 
-See at Our [Read the Docs](https://pytorchfire.readthedocs.io/).
+- **API Documentation:** [Read the Docs](https://pytorchfire.readthedocs.io/)
+- **Dataset:** [Mendeley Data (doi:10.17632/nx2wsksp9k.2)](https://doi.org/10.17632/nx2wsksp9k.2)
 
-## Dataset
-
-See at Our [Dataset](https://doi.org/10.17632/nx2wsksp9k.1).
-
-## Reference
+## Citation
 
 ```bibtex
 @article{xia2025pytorchfire,
@@ -157,7 +105,7 @@ See at Our [Dataset](https://doi.org/10.17632/nx2wsksp9k.1).
 }
 ```
 
-If you use the FireDataForge integration ([`pytorchfire.firedataforge`](pytorchfire/firedataforge.py)), please also cite FireDataForge ([doi:10.1109/IRI69576.2026.00103](https://doi.org/10.1109/IRI69576.2026.00103); open-access version (Green OA): [arXiv:2606.21198](https://arxiv.org/abs/2606.21198)):
+If you use the FireDataForge integration ([`pytorchfire.firedataforge`](https://github.com/xiazeyu/PyTorchFire/blob/main/pytorchfire/firedataforge.py)), please also cite FireDataForge ([doi:10.1109/IRI69576.2026.00103](https://doi.org/10.1109/IRI69576.2026.00103); Green OA: [arXiv:2606.21198](https://arxiv.org/abs/2606.21198)):
 
 ```bibtex
 @inproceedings{xia2026firedataforge,
@@ -180,10 +128,9 @@ If you use the FireDataForge integration ([`pytorchfire.firedataforge`](pytorchf
 
 ## License
 
-MIT License. More information see [LICENSE](./LICENSE)
+MIT License — see [LICENSE](https://github.com/xiazeyu/PyTorchFire/blob/main/LICENSE).
 
 ## Contact
 
-Zeyu Xia - [zeyu.xia@virginia.edu](mailto:zeyu.xia@virginia.edu)
-
-Sibo Cheng - [sibo.cheng@enpc.fr](mailto:sibo.cheng@enpc.fr)
+- Zeyu Xia — [zeyu.xia@virginia.edu](mailto:zeyu.xia@virginia.edu)
+- Sibo Cheng — [sibo.cheng@enpc.fr](mailto:sibo.cheng@enpc.fr)
